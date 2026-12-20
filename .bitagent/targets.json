@@ -1,0 +1,25 @@
+{
+  "sources": [],
+  "targets": {
+    "typecheck": {
+      "purpose": "build",
+      "children": ["install", "typecheck-only"]
+    },
+    "test": {
+      "purpose": "test",
+      "children": ["install", "test-only"]
+    },
+    "install": {
+      "purpose": "build",
+      "commands": { "any": ["npm", "ci", "--allow-git=all", "--no-audit", "--no-fund"] }
+    },
+    "typecheck-only": {
+      "purpose": "build",
+      "commands": { "any": ["npm", "run", "typecheck"] }
+    },
+    "test-only": {
+      "purpose": "test",
+      "commands": { "any": ["npm", "test"] }
+    }
+  }
+}
