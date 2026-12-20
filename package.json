@@ -13,7 +13,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "npm run build && node --test test/**/*.test.mjs"
+    "test": "npm run build && node --test test/**/*.test.mjs",
+    "prepare": "npm run build"
   },
   "devDependencies": {
     "@types/node": "24.19.5",

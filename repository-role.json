@@ -1,0 +1,7 @@
+{
+  "schema": "bitspark.repository-role/v1",
+  "role": "shared-provider-runtime",
+  "serves": ["provider-runtime"],
+  "uses": []
+}
+
