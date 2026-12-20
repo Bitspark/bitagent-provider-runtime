@@ -36,6 +36,13 @@ export function checkoutFolder(input: Record<string, unknown>, field: string, id
     if (actual !== identity.commit.toLowerCase()) {
       throw new Error(`the selected checkout is at ${actual || 'an unknown commit'}, expected ${identity.commit.toLowerCase()}`);
     }
+    let changes: string;
+    try {
+      changes = execFileSync('git', ['-C', folder, 'status', '--porcelain', '--untracked-files=all'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    } catch (error) {
+      throw new Error(`the selected checkout status could not be read: ${oneLine(error)}`);
+    }
+    if (changes !== '') throw new Error(`the selected checkout at ${actual} has uncommitted changes`);
   }
   return folder;
 }

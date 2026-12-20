@@ -38,6 +38,8 @@ test('checkout identity is explicit and mismatched pins are refused', () => {
     execFileSync('git', ['commit', '-qm', 'fixture'], { cwd: folder, stdio: 'ignore' });
     const head = execFileSync('git', ['-C', folder, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
     assert.equal(checkoutFolder({ checkout: folder }, 'checkout', { commit: head }), folder);
+    writeFileSync(path.join(folder, 'uncommitted.txt'), 'dirty\n');
+    assert.throws(() => checkoutFolder({ checkout: folder }, 'checkout', { commit: head }), /uncommitted changes/);
     assert.throws(() => checkoutFolder({ checkout: folder }, 'checkout', { commit: '0'.repeat(40) }), /expected/);
   } finally {
     rmSync(folder, { recursive: true, force: true });
