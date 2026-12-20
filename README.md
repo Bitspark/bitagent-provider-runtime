@@ -1,10 +1,11 @@
 # bitagent-provider-runtime
 
-This package defines the domain-neutral boundary used to open, run, observe, and close a selected provider.
+This package defines the domain-neutral boundary used to select, prepare, open, observe, and close a provider.
 
 The runtime has no dependency on a store, kernel, runner, station, or contract. A domain harness supplies the adapter that
-turns the opener's account into that domain's instance. The runtime owns preparation, module loading, provider entry
-shape, lifecycle, optional side capabilities, and the common call outcome and meter envelopes.
+turns the opener's opened value into that domain's instance. The runtime owns preparation, module loading, provider entry
+shape, lifecycle, optional side capabilities, and the common observation outcome and meter envelopes. A family harness
+owns its call names, inputs, caller identities, answer mapping, and case assertions.
 
 ## SPI
 
@@ -16,22 +17,33 @@ export type RuntimeOutcome<TAnswer = unknown, TMeter = RuntimeMeter> = {
   meter?: TMeter;
 };
 
+export type RuntimeMeter = {
+  durationsMs?: Readonly<Record<string, number>>;
+  counts?: Readonly<Record<string, number>>;
+  [field: string]: unknown;
+};
+
+export type RuntimeOffers = {
+  capabilities?: readonly string[];
+  [field: string]: unknown;
+};
+
 export interface RuntimeInstance<TAnswer = unknown, TMeter = RuntimeMeter> {
-  call(op: string, input: RuntimeInput, as?: string): Promise<RuntimeOutcome<TAnswer, TMeter>>;
-  system?(act: string, input?: unknown, how?: unknown): Promise<RuntimeOutcome<TAnswer, TMeter>>;
+  open(...args: readonly unknown[]): Promise<unknown>;
+  hold?(label: string): Promise<{ reached: Promise<void>; release(): void }>;
   restore?(): Promise<void>;
+  observe?(input?: unknown): Promise<RuntimeOutcome<TAnswer, TMeter>>;
   close(): Promise<unknown>;
   offers?: RuntimeOffers;
-  hold?(op: string): Promise<RuntimeHold>;
 }
 
 export type RuntimeProvider<TInstance extends RuntimeInstance = RuntimeInstance> =
   (input: RuntimeInput) => Promise<TInstance>;
 ```
 
-`RuntimeInstance` intentionally treats the answer as an opaque type. The contract harness owns the answer definition and
-its operation semantics. `RuntimeMeter` is a common telemetry envelope and permits domain-specific fields through its
-index signature.
+`RuntimeInstance` intentionally has no domain operation catalogue. The family harness owns the answer definition and
+its operation semantics, and adapts the opened value to that contract. Meter keys and offered capability names are
+declared by the selected provider instead of being store- or kernel-specific fields.
 
 The opener declaration is `conformance/opener.json`.
 
@@ -39,13 +51,22 @@ The opener declaration is `conformance/opener.json`.
 { "prepare": [["npm", "run", "prepare"]], "module": "opener.mjs" }
 ```
 
-The module exports a default function that returns an opened value with an optional `end` function. The caller supplies
-`adaptOpened` to translate that value into its contract-specific instance. This keeps preparation and lifecycle in the
-runtime while leaving contract meaning in the consuming harness.
+The module exports a default function that returns an opened value with an `open` function and an optional `end` function.
+The caller supplies the adapter that translates that value into its contract-specific instance. This keeps preparation
+and lifecycle in the runtime while leaving contract meaning in the consuming harness.
+
+The first phase runs each declared `prepare` argv in the selected checkout before importing the opener. This is a
+transition step for repositories that still build at open time. Once composition produces verified bundles, the runner
+will build once and the opener will load only that verified bundle. The declaration remains the lifecycle seam and does
+not own the build policy.
+
+`checkoutFolder(input, field, identity?)` requires the caller to name the input field. When the composition has a pinned
+source commit, it can pass `{ commit }` as the identity and the runtime refuses a checkout at another commit before
+the opener runs. The composition lock remains the authority for lock and bundle digests.
 
 ## Ownership
 
 - Providers supply `RuntimeProvider` entries and contract-specific answers.
-- Contract harnesses invoke `RuntimeInstance` and own case assertions.
+- Contract harnesses adapt the opened value, invoke their own contract operations, and own case assertions.
 - Compositions select a provider and retain the lock and result evidence.
 - This package owns no implementation names or contract operation catalogue.
