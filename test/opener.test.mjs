@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { checkoutFolder, loadOpener, readOpenerDeclaration, OpenedRuns } from '../dist/index.js';
+import { checkoutFolder, loadOpener, readOpenerDeclaration, OpenedRuns, runPrepare } from '../dist/index.js';
 
 test('opener declaration is validated and loaded through the runtime seam', async () => {
   const folder = mkdtempSync(path.join(tmpdir(), 'bitagent-provider-runtime-'));
@@ -14,7 +15,7 @@ test('opener declaration is validated and loaded through the runtime seam', asyn
       module: 'open.mjs',
     }));
     writeFileSync(path.join(folder, 'conformance', 'open.mjs'), 'export default async () => ({ open: async () => ({ ok: true }), end: async () => {} });\n');
-    assert.equal(checkoutFolder({ store: folder }), folder);
+    assert.equal(checkoutFolder({ checkout: folder }, 'checkout'), folder);
     assert.deepEqual(readOpenerDeclaration(folder), { prepare: [[process.execPath, '-e', 'process.exit(0)']], module: 'open.mjs' });
     const opened = await loadOpener(folder);
     assert.deepEqual(await opened.open(), { ok: true });
@@ -22,6 +23,60 @@ test('opener declaration is validated and loaded through the runtime seam', asyn
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
+});
+
+test('checkout identity is explicit and mismatched pins are refused', () => {
+  const folder = mkdtempSync(path.join(tmpdir(), 'bitagent-provider-runtime-'));
+  try {
+    mkdirSync(path.join(folder, 'conformance'));
+    writeFileSync(path.join(folder, 'conformance', 'opener.json'), JSON.stringify({ module: 'open.mjs' }));
+    writeFileSync(path.join(folder, 'conformance', 'open.mjs'), 'export default async () => ({ open: async () => ({ ok: true }) });\n');
+    execFileSync('git', ['init', '-q'], { cwd: folder, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.email', 'provider-runtime-tests@example.invalid'], { cwd: folder, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.name', 'provider-runtime-tests'], { cwd: folder, stdio: 'ignore' });
+    execFileSync('git', ['add', '.'], { cwd: folder, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-qm', 'fixture'], { cwd: folder, stdio: 'ignore' });
+    const head = execFileSync('git', ['-C', folder, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    assert.equal(checkoutFolder({ checkout: folder }, 'checkout', { commit: head }), folder);
+    assert.throws(() => checkoutFolder({ checkout: folder }, 'checkout', { commit: '0'.repeat(40) }), /expected/);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('prepare failures retain the exit status', () => {
+  assert.throws(() => runPrepare([process.execPath, '-e', 'process.exit(7)'], process.cwd()), /exit code 7/);
+});
+
+test('a selected opener must export a default function', async () => {
+  const folder = mkdtempSync(path.join(tmpdir(), 'bitagent-provider-runtime-'));
+  try {
+    mkdirSync(path.join(folder, 'conformance'));
+    writeFileSync(path.join(folder, 'conformance', 'opener.json'), JSON.stringify({ module: 'open.mjs' }));
+    writeFileSync(path.join(folder, 'conformance', 'open.mjs'), 'export const value = 1;\n');
+    await assert.rejects(loadOpener(folder), /no default export function/);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('OpenedRuns reports an end failure and does not retry it', async () => {
+  const folder = mkdtempSync(path.join(tmpdir(), 'bitagent-provider-runtime-'));
+  try {
+    mkdirSync(path.join(folder, 'conformance'));
+    writeFileSync(path.join(folder, 'conformance', 'opener.json'), JSON.stringify({ module: 'open.mjs' }));
+    writeFileSync(path.join(folder, 'conformance', 'open.mjs'), 'export default async () => ({ open: async () => ({ ok: true }), end: async () => { throw new Error("end failed") } });\n');
+    const runs = new OpenedRuns();
+    await runs.open(folder);
+    await assert.rejects(runs.endRun(), /end failed/);
+    await runs.endRun();
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('Windows npm preparation is invoked through the runtime seam', { skip: process.platform !== 'win32' }, () => {
+  runPrepare(['npm', '--version'], process.cwd());
 });
 
 test('OpenedRuns caches a checkout and ends it once', async () => {

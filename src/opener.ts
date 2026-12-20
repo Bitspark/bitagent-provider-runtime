@@ -1,10 +1,11 @@
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export type OpenerDeclaration = { prepare: string[][]; module: string };
 export type Opened<TAccount = unknown> = { open: (...args: any[]) => Promise<TAccount>; end?: () => Promise<void> | void };
+export type CheckoutIdentity = { commit?: string };
 
 type RawDeclaration = { prepare?: unknown; module?: unknown };
 const oneLine = (error: unknown): string => {
@@ -12,8 +13,8 @@ const oneLine = (error: unknown): string => {
   return text.split(/\r?\n/, 1)[0];
 };
 
-/** Resolves the selected checkout from the conventional `store` runtime input field. */
-export function checkoutFolder(input: Record<string, unknown>, field = 'store'): string {
+/** Resolves a selected checkout from the caller-named runtime input field. */
+export function checkoutFolder(input: Record<string, unknown>, field: string, identity?: CheckoutIdentity): string {
   const given = input[field];
   if (typeof given !== 'string' || !path.isAbsolute(given)) {
     throw new Error(`the ${field} is not an absolute path: ${JSON.stringify(given)}`);
@@ -24,6 +25,18 @@ export function checkoutFolder(input: Record<string, unknown>, field = 'store'):
   if (!isFolder) throw new Error(`the ${field} is not a folder: ${folder}`);
   const opener = path.join(folder, 'conformance', 'opener.json');
   if (!existsSync(opener)) throw new Error(`the selected checkout has no conformance/opener.json: ${opener}`);
+  if (identity?.commit !== undefined) {
+    if (!/^[0-9a-f]{40}$/i.test(identity.commit)) throw new Error(`the expected checkout commit is not a full SHA-1: ${identity.commit}`);
+    let actual: string;
+    try {
+      actual = execFileSync('git', ['-C', folder, 'rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    } catch (error) {
+      throw new Error(`the selected checkout commit could not be read: ${oneLine(error)}`);
+    }
+    if (actual !== identity.commit.toLowerCase()) {
+      throw new Error(`the selected checkout is at ${actual || 'an unknown commit'}, expected ${identity.commit.toLowerCase()}`);
+    }
+  }
   return folder;
 }
 
@@ -50,14 +63,30 @@ export function readOpenerDeclaration(folder: string): OpenerDeclaration {
   return { prepare: prepare as string[][], module: fields.module };
 }
 
+function npmCliPath(env: NodeJS.ProcessEnv): string | undefined {
+  if (process.platform !== 'win32') return undefined;
+  const pathValue = env.Path ?? env.PATH ?? '';
+  for (const directory of pathValue.split(path.delimiter).filter(Boolean)) {
+    const candidate = path.join(directory, 'npm.cmd');
+    if (!existsSync(candidate)) continue;
+    const cli = path.join(directory, 'node_modules', 'npm', 'bin', 'npm-cli.js');
+    if (existsSync(cli)) return cli;
+  }
+  return undefined;
+}
+
 export function runPrepare(argv: string[], folder: string, env: NodeJS.ProcessEnv = process.env): void {
-  const command = process.platform === 'win32' && argv[0] === 'npm' ? 'npm.cmd' : argv[0]!;
-  const result = spawnSync(command, argv.slice(1), {
+  const npmCli = argv[0] === 'npm' ? npmCliPath(env) : undefined;
+  if (process.platform === 'win32' && argv[0] === 'npm' && npmCli === undefined) {
+    throw new Error('prepare command ["npm", ...] could not run: npm-cli.js was not found beside npm.cmd on PATH');
+  }
+  const command = npmCli === undefined ? argv[0]! : process.execPath;
+  const commandArgs = npmCli === undefined ? argv.slice(1) : [npmCli, ...argv.slice(1)];
+  const result = spawnSync(command, commandArgs, {
     cwd: folder,
     env,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
-    ...(command === 'npm.cmd' && { shell: true }),
     maxBuffer: 16 * 1024 * 1024,
   });
   if (result.error) throw new Error(`prepare command ${JSON.stringify(argv)} could not run: ${result.error.message}`);

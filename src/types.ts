@@ -1,13 +1,10 @@
 /** Domain-neutral input passed from a composition to a selected provider. */
 export type RuntimeInput = Record<string, unknown>;
 
-/** Common telemetry fields. Providers may add fields owned by their implementation. */
+/** Common telemetry envelope. Names inside the maps are declared by the provider. */
 export type RuntimeMeter = {
-  adapterMs?: number;
-  callsBelow?: number;
-  kernelMs?: number;
-  storeMs?: number;
-  wholeMs?: number;
+  durationsMs?: Readonly<Record<string, number>>;
+  counts?: Readonly<Record<string, number>>;
   [field: string]: unknown;
 };
 
@@ -18,11 +15,7 @@ export type RuntimeOutcome<TAnswer = unknown, TMeter = RuntimeMeter> = {
 
 /** Capability declarations are data supplied by a provider instance. */
 export type RuntimeOffers = {
-  horizonWrites?: number;
-  hold?: string[];
-  callers?: string[];
-  system?: true;
-  restore?: true;
+  capabilities?: readonly string[];
   [field: string]: unknown;
 };
 
@@ -32,14 +25,14 @@ export interface RuntimeHold {
   release(): void;
 }
 
-/** The runtime lifecycle and telemetry seam. Answer meaning belongs to the domain contract. */
+/** The runtime lifecycle and telemetry seam. Domain calls belong to the family harness. */
 export interface RuntimeInstance<TAnswer = unknown, TMeter = RuntimeMeter> {
-  call(op: string, input: RuntimeInput, as?: string): Promise<RuntimeOutcome<TAnswer, TMeter>>;
-  system?(act: string, input?: unknown, how?: unknown): Promise<RuntimeOutcome<TAnswer, TMeter>>;
+  open(...args: readonly unknown[]): Promise<unknown>;
+  hold?(label: string): Promise<RuntimeHold>;
   restore?(): Promise<void>;
+  observe?(input?: unknown): Promise<RuntimeOutcome<TAnswer, TMeter>>;
   close(): Promise<unknown>;
   offers?: RuntimeOffers;
-  hold?(op: string): Promise<RuntimeHold>;
 }
 
 /** A provider adapts a selected implementation into the domain harness instance. */
