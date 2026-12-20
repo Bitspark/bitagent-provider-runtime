@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -24,12 +25,20 @@ test('opener declaration is validated and loaded through the runtime seam', asyn
   }
 });
 
-test('checkout identity is explicit and malformed pins are refused', () => {
+test('checkout identity is explicit and mismatched pins are refused', () => {
   const folder = mkdtempSync(path.join(tmpdir(), 'bitagent-provider-runtime-'));
   try {
     mkdirSync(path.join(folder, 'conformance'));
     writeFileSync(path.join(folder, 'conformance', 'opener.json'), JSON.stringify({ module: 'open.mjs' }));
-    assert.throws(() => checkoutFolder({ checkout: folder }, 'checkout', { commit: 'not-a-commit' }), /full SHA-1/);
+    writeFileSync(path.join(folder, 'conformance', 'open.mjs'), 'export default async () => ({ open: async () => ({ ok: true }) });\n');
+    execFileSync('git', ['init', '-q'], { cwd: folder, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.email', 'provider-runtime-tests@example.invalid'], { cwd: folder, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.name', 'provider-runtime-tests'], { cwd: folder, stdio: 'ignore' });
+    execFileSync('git', ['add', '.'], { cwd: folder, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-qm', 'fixture'], { cwd: folder, stdio: 'ignore' });
+    const head = execFileSync('git', ['-C', folder, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    assert.equal(checkoutFolder({ checkout: folder }, 'checkout', { commit: head }), folder);
+    assert.throws(() => checkoutFolder({ checkout: folder }, 'checkout', { commit: '0'.repeat(40) }), /expected/);
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
