@@ -87,12 +87,25 @@ export type BundleEntrypoint = {
   component: string;
 };
 
+export type BundleChild = {
+  pickId: string;
+  root: string;
+  compositionId: string;
+  bundleId: string;
+  bundleDigest: `sha256:${string}`;
+  lockDigest: `sha256:${string}`;
+  manifestDigest: `sha256:${string}`;
+  entrypoint: string;
+};
+
 export type VerifiedBundle = BundleIdentity & {
   entrypoints: readonly BundleEntrypoint[];
+  children?: readonly BundleChild[];
 };
 
 export type BundleOpenRequest = {
   entrypoint: string;
+  child?: string;
   expected?: Partial<BundleIdentity>;
 };
 
@@ -106,6 +119,12 @@ export function openVerifiedBundle<TAccount = unknown>(
   verify: BundleVerifier,
   request: BundleOpenRequest,
 ): Promise<Opened<TAccount>>;
+
+export function openNestedBundle<TAccount = unknown>(
+  source: BundleSource,
+  verify: BundleVerifier,
+  request: BundleOpenRequest & { child: string },
+): Promise<Opened<TAccount>>;
 ```
 
 The composition layer implements `BundleVerifier`. It verifies the archive, manifest, file hashes, limits and
@@ -115,7 +134,13 @@ lifecycle. Each materialized root is reserved to its first verified bundle
 digest for the lifetime of the process. Reusing that root for another digest
 is refused, so a provider must materialize a later bundle in a fresh root. A
 family harness invokes `openVerifiedBundle` and adapts the returned value to
-its own contract. No store, kernel or family operation names cross this SPI.
+its own contract. For a nested composition it invokes `openNestedBundle` with a
+slash-separated child pick path. The composition verifier receives that child
+selector, returns the child identity and entrypoint path, and remains responsible
+for checking the parent manifest's child record. The runtime validates the
+returned identity, keeps child bundle reservations separate from the parent
+reservation, and loads the child module through the same `open` and optional
+`end` lifecycle. No store, kernel or family operation names cross this SPI.
 `checkoutFolder(input, field, identity?)` requires the caller to name the input field. When the composition has a pinned
 source commit, it can pass `{ commit }` as the identity and the runtime refuses a checkout at another commit before
 the opener runs. The composition lock remains the authority for lock and bundle digests.

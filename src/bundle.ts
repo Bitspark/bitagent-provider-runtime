@@ -29,11 +29,25 @@ export type BundleExpectation = Partial<BundleIdentity>;
 
 export type BundleOpenRequest = {
   entrypoint: string;
+  /** Slash-separated child pick path inside the verified parent bundle. */
+  child?: string;
   expected?: BundleExpectation;
+};
+
+export type BundleChild = {
+  pickId: string;
+  root: string;
+  compositionId: string;
+  bundleId: string;
+  bundleDigest: Sha256Digest;
+  lockDigest: Sha256Digest;
+  manifestDigest: Sha256Digest;
+  entrypoint: string;
 };
 
 export type VerifiedBundle = BundleIdentity & {
   entrypoints: readonly BundleEntrypoint[];
+  children?: readonly BundleChild[];
 };
 
 /**
@@ -118,7 +132,29 @@ function validateProof(value: unknown): VerifiedBundle {
       component: text(item.component, `entrypoints[${index}].component`),
     };
   });
-  return { bundleId, bundleDigest, lockDigest, manifestDigest, entrypoints };
+  let children: BundleChild[] | undefined;
+  if (proof.children !== undefined) {
+    if (!Array.isArray(proof.children)) throw new Error('verified bundle children must be an array');
+    const ids = new Set<string>();
+    children = proof.children.map((candidate, index) => {
+      if (candidate === null || typeof candidate !== 'object' || Array.isArray(candidate)) throw new Error(`verified bundle child ${index} is not an object`);
+      const item = candidate as Partial<BundleChild>;
+      const pickId = text(item.pickId, `children[${index}].pickId`);
+      if (ids.has(pickId)) throw new Error(`verified bundle has duplicate child ${pickId}`);
+      ids.add(pickId);
+      return {
+        pickId,
+        root: safeRelativePath(item.root, `children[${index}].root`),
+        compositionId: text(item.compositionId, `children[${index}].compositionId`),
+        bundleId: text(item.bundleId, `children[${index}].bundleId`),
+        bundleDigest: digest(item.bundleDigest, `children[${index}].bundleDigest`),
+        lockDigest: digest(item.lockDigest, `children[${index}].lockDigest`),
+        manifestDigest: digest(item.manifestDigest, `children[${index}].manifestDigest`),
+        entrypoint: text(item.entrypoint, `children[${index}].entrypoint`),
+      };
+    });
+  }
+  return { bundleId, bundleDigest, lockDigest, manifestDigest, entrypoints, ...(children ? { children } : {}) };
 }
 
 function entrypointFile(root: string, entrypoint: BundleEntrypoint): string {
@@ -141,27 +177,31 @@ function entrypointFile(root: string, entrypoint: BundleEntrypoint): string {
   return file;
 }
 
-/** Opens one entrypoint after the composition-owned verifier returns its proof. */
-export async function openVerifiedBundle<TAccount = unknown>(
+async function openBundleModule<TAccount>(
   source: BundleSource,
   verify: BundleVerifier,
   request: BundleOpenRequest,
+  reservationSuffix = '',
 ): Promise<Opened<TAccount>> {
   const root = bundleRoot(source);
   if (typeof verify !== 'function') throw new Error('bundle verifier must be a function');
   const entrypointName = text(request?.entrypoint, 'entrypoint');
+  if (request?.child !== undefined && (typeof request.child !== 'string' || request.child.trim() === '' || request.child.includes('\\') || request.child.split('/').some((part) => part === '' || part === '.' || part === '..'))) {
+    throw new Error('bundle child must be a slash-separated child pick path');
+  }
   let proof: VerifiedBundle;
-  try { proof = validateProof(await verify({ root }, { entrypoint: entrypointName, expected: request.expected })); }
+  try { proof = validateProof(await verify({ root }, { entrypoint: entrypointName, ...(request.child !== undefined ? { child: request.child } : {}), expected: request.expected })); }
   catch (error) { throw new Error(`bundle verification failed: ${oneLine(error)}`); }
   sameIdentity(proof, request.expected);
   const entrypoint = proof.entrypoints.find((candidate) => candidate.name === entrypointName);
   if (entrypoint === undefined) throw new Error(`verified bundle has no entrypoint named ${entrypointName}`);
   const modulePath = entrypointFile(root, entrypoint);
-  const loadedDigest = bundleRoots.get(root);
+  const reservationKey = `${root}${reservationSuffix}`;
+  const loadedDigest = bundleRoots.get(reservationKey);
   if (loadedDigest !== undefined && loadedDigest !== proof.bundleDigest) {
     throw new Error(`verified bundle root is already loaded for ${loadedDigest}, cannot load ${proof.bundleDigest}`);
   }
-  bundleRoots.set(root, proof.bundleDigest);
+  bundleRoots.set(reservationKey, proof.bundleDigest);
   let imported: unknown;
   try {
     // The same materialized path can be reused for a later verified bundle.
@@ -182,4 +222,24 @@ export async function openVerifiedBundle<TAccount = unknown>(
     throw new Error(`verified bundle entrypoint ${entrypointName}: end is not a function`);
   }
   return opened as Opened<TAccount>;
+}
+
+/** Opens one entrypoint after the composition-owned verifier returns its proof. */
+export async function openVerifiedBundle<TAccount = unknown>(
+  source: BundleSource,
+  verify: BundleVerifier,
+  request: BundleOpenRequest,
+): Promise<Opened<TAccount>> {
+  if (request?.child !== undefined) throw new Error('openVerifiedBundle accepts a root entrypoint only; use openNestedBundle for a child');
+  return openBundleModule<TAccount>(source, verify, request);
+}
+
+/** Opens an entrypoint declared by a nested composition while preserving the child identity returned by the verifier. */
+export async function openNestedBundle<TAccount = unknown>(
+  source: BundleSource,
+  verify: BundleVerifier,
+  request: BundleOpenRequest & { child: string },
+): Promise<Opened<TAccount>> {
+  if (request?.child === undefined) throw new Error('openNestedBundle requires a child selector');
+  return openBundleModule<TAccount>(source, verify, request, `\0child:${request.child}`);
 }

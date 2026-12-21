@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { checkoutFolder, loadOpener, openVerifiedBundle, readOpenerDeclaration, OpenedRuns, runPrepare } from '../dist/index.js';
+import { checkoutFolder, loadOpener, openNestedBundle, openVerifiedBundle, readOpenerDeclaration, OpenedRuns, runPrepare } from '../dist/index.js';
 
 test('opener declaration is validated and loaded through the runtime seam', async () => {
   const folder = mkdtempSync(path.join(tmpdir(), 'bitagent-provider-runtime-'));
@@ -165,6 +165,36 @@ test('verified bundle opener refuses a proof that does not match the requested i
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
+});
+
+test('nested verified bundle opener passes the child selector and loads the child entrypoint', async () => {
+  const folder = mkdtempSync(path.join(tmpdir(), 'bitagent-provider-runtime-nested-'));
+  try {
+    mkdirSync(path.join(folder, 'child', 'components'), { recursive: true });
+    writeFileSync(path.join(folder, 'child', 'entry.mjs'), 'export default async () => ({ open: async () => ({ child: true }) });\n');
+    const identity = {
+      bundleId: 'child-bundle',
+      bundleDigest: `sha256:${'d'.repeat(64)}`,
+      lockDigest: `sha256:${'e'.repeat(64)}`,
+      manifestDigest: `sha256:${'f'.repeat(64)}`,
+    };
+    const verify = async (source, request) => {
+      assert.equal(source.root, path.resolve(folder));
+      assert.deepEqual(request, { child: 'child', entrypoint: 'provider', expected: identity });
+      return { ...identity, entrypoints: [{ name: 'provider', path: 'child/entry.mjs', component: 'child' }] };
+    };
+    const opened = await openNestedBundle({ root: folder }, verify, { child: 'child', entrypoint: 'provider', expected: identity });
+    assert.deepEqual(await opened.open(), { child: true });
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('nested verified bundle opener requires a child selector', async () => {
+  await assert.rejects(
+    openNestedBundle({ root: path.resolve('.') }, async () => { throw new Error('verifier must not run'); }, { entrypoint: 'provider' }),
+    /requires a child selector/,
+  );
 });
 
 test('verified bundle opener refuses a second bundle at a root after a sibling changes', async () => {

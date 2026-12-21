@@ -35,6 +35,6 @@
     "typescript": "7.0.2"
   },
   "dependencies": {
-    "@bitspark/bitagent-composition-interface": "git+https://github.com/Bitspark/bitagent-composition-interface.git#6dcee3c22fd172c6d62de686a39ba2e14d2cac52"
+    "@bitspark/bitagent-composition-interface": "git+https://github.com/Bitspark/bitagent-composition-interface.git#cbaabe4197349b177276f298c21e0e31a5a4f5ca"
   }
 }

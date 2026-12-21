@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { openVerifiedBundle, type BundleOpenRequest, type BundleSource, type BundleVerifier } from './bundle.js';
+import { openNestedBundle, openVerifiedBundle, type BundleOpenRequest, type BundleSource, type BundleVerifier } from './bundle.js';
 
 export type OpenerDeclaration = { prepare: string[][]; module: string };
 export type Opened<TAccount = unknown> = { open: (...args: any[]) => Promise<TAccount>; end?: () => Promise<void> | void };
@@ -145,6 +145,18 @@ export class OpenedRuns<TAccount = unknown> {
     let opening = this.pending.get(key);
     if (!opening) {
       opening = openVerifiedBundle<TAccount>(source, verify, request);
+      this.pending.set(key, opening);
+      const started = opening;
+      started.catch(() => { if (this.pending.get(key) === started) this.pending.delete(key); });
+    }
+    return opening;
+  }
+  /** Caches one nested verified bundle entrypoint for this run and closes it in endRun. */
+  async openNestedBundle(source: BundleSource, verify: BundleVerifier, request: BundleOpenRequest & { child: string }): Promise<Opened<TAccount>> {
+    const key = `nested-bundle:${path.resolve(source.root)}:${request.child}:${request.entrypoint}:${JSON.stringify(request.expected ?? {})}`;
+    let opening = this.pending.get(key);
+    if (!opening) {
+      opening = openNestedBundle<TAccount>(source, verify, request);
       this.pending.set(key, opening);
       const started = opening;
       started.catch(() => { if (this.pending.get(key) === started) this.pending.delete(key); });
