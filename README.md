@@ -1,0 +1,124 @@
+# bitagent-provider-runtime
+
+This package defines the domain-neutral boundary used to select, prepare, open, observe, and close a provider.
+
+The runtime has no dependency on a store, kernel, runner, station, or contract. A domain harness supplies the adapter that
+turns the opener's opened value into that domain's instance. The runtime owns preparation, module loading, provider entry
+shape, lifecycle, optional side capabilities, and the common observation outcome and meter envelopes. A family harness
+owns its call names, inputs, caller identities, answer mapping, and case assertions.
+
+## SPI
+
+```ts
+export type RuntimeInput = Record<string, unknown>;
+
+export type RuntimeOutcome<TAnswer = unknown, TMeter = RuntimeMeter> = {
+  answer: TAnswer;
+  meter?: TMeter;
+};
+
+export type RuntimeMeter = {
+  durationsMs?: Readonly<Record<string, number>>;
+  counts?: Readonly<Record<string, number>>;
+  [field: string]: unknown;
+};
+
+export type RuntimeOffers = {
+  capabilities?: readonly string[];
+  [field: string]: unknown;
+};
+
+export interface RuntimeInstance<TAnswer = unknown, TMeter = RuntimeMeter> {
+  open(...args: readonly unknown[]): Promise<unknown>;
+  hold?(label: string): Promise<{ reached: Promise<void>; release(): void }>;
+  restore?(): Promise<void>;
+  observe?(input?: unknown): Promise<RuntimeOutcome<TAnswer, TMeter>>;
+  close(): Promise<unknown>;
+  offers?: RuntimeOffers;
+}
+
+export type RuntimeProvider<TInstance extends RuntimeInstance = RuntimeInstance> =
+  (input: RuntimeInput) => Promise<TInstance>;
+```
+
+`RuntimeInstance` intentionally has no domain operation catalogue. The family harness owns the answer definition and
+its operation semantics, and adapts the opened value to that contract. Meter keys and offered capability names are
+declared by the selected provider instead of being store- or kernel-specific fields.
+
+The opener declaration is `conformance/opener.json`.
+
+```json
+{ "prepare": [["npm", "run", "prepare"]], "module": "opener.mjs" }
+```
+
+The module exports a default function that returns an opened value with an `open` function and an optional `end` function.
+The caller supplies the adapter that translates that value into its contract-specific instance. This keeps preparation
+and lifecycle in the runtime while leaving contract meaning in the consuming harness.
+
+The first phase runs each declared `prepare` argv in the selected checkout before importing the opener. This is a
+transition step for repositories that still build at open time. Once composition produces verified bundles, the runner
+will build once and the opener will load only that verified bundle. The declaration remains the lifecycle seam and does
+not own the build policy.
+
+The verified-bundle seam is supplied by the composition verifier and consumed by this runtime.
+
+```ts
+export type Opened<TAccount = unknown> = {
+  open: (...args: any[]) => Promise<TAccount>;
+  end?: () => Promise<void> | void;
+};
+
+export type BundleSource = { root: string };
+
+export type BundleIdentity = {
+  bundleId: string;
+  bundleDigest: `sha256:${string}`;
+  lockDigest: `sha256:${string}`;
+  manifestDigest: `sha256:${string}`;
+};
+
+export type BundleEntrypoint = {
+  name: string;
+  path: string;
+  component: string;
+};
+
+export type VerifiedBundle = BundleIdentity & {
+  entrypoints: readonly BundleEntrypoint[];
+};
+
+export type BundleOpenRequest = {
+  entrypoint: string;
+  expected?: Partial<BundleIdentity>;
+};
+
+export type BundleVerifier = (
+  source: BundleSource,
+  request: BundleOpenRequest,
+) => Promise<VerifiedBundle> | VerifiedBundle;
+
+export function openVerifiedBundle<TAccount = unknown>(
+  source: BundleSource,
+  verify: BundleVerifier,
+  request: BundleOpenRequest,
+): Promise<Opened<TAccount>>;
+```
+
+The composition layer implements `BundleVerifier`. It verifies the archive, manifest, file hashes, limits and
+extraction, then returns the identity and entrypoints. Provider-runtime invokes that verifier before importing the
+selected entrypoint, checks the identity and path boundary, and owns the opened value's `open` and optional `end`
+lifecycle. Each materialized root is reserved to its first verified bundle
+digest for the lifetime of the process. Reusing that root for another digest
+is refused, so a provider must materialize a later bundle in a fresh root. A
+family harness invokes `openVerifiedBundle` and adapts the returned value to
+its own contract. No store, kernel or family operation names cross this SPI.
+`checkoutFolder(input, field, identity?)` requires the caller to name the input field. When the composition has a pinned
+source commit, it can pass `{ commit }` as the identity and the runtime refuses a checkout at another commit before
+the opener runs. The composition lock remains the authority for lock and bundle digests.
+
+## Ownership
+
+- Providers supply `RuntimeProvider` entries and contract-specific answers.
+- Contract harnesses adapt the opened value, invoke their own contract operations, and own case assertions.
+- Compositions select a provider and retain the lock and result evidence.
+- This package owns no implementation names or contract operation catalogue.
