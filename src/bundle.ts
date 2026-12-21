@@ -47,6 +47,7 @@ export type BundleVerifier = (
 ) => Promise<VerifiedBundle> | VerifiedBundle;
 
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
+const bundleRoots = new Map<string, Sha256Digest>();
 const oneLine = (error: unknown): string => {
   const text = error instanceof Error ? (error.message || error.name || String(error)) : String(error);
   return text.split(/\r?\n/, 1)[0];
@@ -156,6 +157,11 @@ export async function openVerifiedBundle<TAccount = unknown>(
   const entrypoint = proof.entrypoints.find((candidate) => candidate.name === entrypointName);
   if (entrypoint === undefined) throw new Error(`verified bundle has no entrypoint named ${entrypointName}`);
   const modulePath = entrypointFile(root, entrypoint);
+  const loadedDigest = bundleRoots.get(root);
+  if (loadedDigest !== undefined && loadedDigest !== proof.bundleDigest) {
+    throw new Error(`verified bundle root is already loaded for ${loadedDigest}, cannot load ${proof.bundleDigest}`);
+  }
+  bundleRoots.set(root, proof.bundleDigest);
   let imported: unknown;
   try {
     // The same materialized path can be reused for a later verified bundle.

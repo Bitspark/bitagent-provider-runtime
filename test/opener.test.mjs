@@ -167,7 +167,7 @@ test('verified bundle opener refuses a proof that does not match the requested i
   }
 });
 
-test('verified bundle opener reloads an entrypoint when a new bundle reuses the root', async () => {
+test('verified bundle opener refuses a second bundle at a root after a sibling changes', async () => {
   const folder = mkdtempSync(path.join(tmpdir(), 'bitagent-provider-runtime-bundle-'));
   try {
     const proofFor = (version) => ({
@@ -179,16 +179,20 @@ test('verified bundle opener reloads an entrypoint when a new bundle reuses the 
     });
     let version = 1;
     const verify = async () => proofFor(version);
-    writeFileSync(path.join(folder, 'entry.mjs'), 'export default async () => ({ open: async () => ({ version: 1 }) });\n');
+    writeFileSync(path.join(folder, 'lib.mjs'), 'export const version = 1;\n');
+    writeFileSync(path.join(folder, 'entry.mjs'), 'import { version } from "./lib.mjs"; export default async () => ({ open: async () => ({ version }) });\n');
     const firstProof = proofFor(1);
     const first = await openVerifiedBundle({ root: folder }, verify, { entrypoint: 'provider', expected: firstProof });
     assert.deepEqual(await first.open(), { version: 1 });
 
     version = 2;
-    writeFileSync(path.join(folder, 'entry.mjs'), 'export default async () => ({ open: async () => ({ version: 2 }) });\n');
+    writeFileSync(path.join(folder, 'lib.mjs'), 'export const version = 2;\n');
+    writeFileSync(path.join(folder, 'entry.mjs'), 'import { version } from "./lib.mjs"; export default async () => ({ open: async () => ({ version }) });\n');
     const secondProof = proofFor(2);
-    const second = await openVerifiedBundle({ root: folder }, verify, { entrypoint: 'provider', expected: secondProof });
-    assert.deepEqual(await second.open(), { version: 2 });
+    await assert.rejects(
+      openVerifiedBundle({ root: folder }, verify, { entrypoint: 'provider', expected: secondProof }),
+      /bundle root is already loaded for .*cannot load/,
+    );
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

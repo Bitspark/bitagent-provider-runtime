@@ -107,8 +107,11 @@ export function openVerifiedBundle<TAccount = unknown>(
 The composition layer implements `BundleVerifier`. It verifies the archive, manifest, file hashes, limits and
 extraction, then returns the identity and entrypoints. Provider-runtime invokes that verifier before importing the
 selected entrypoint, checks the identity and path boundary, and owns the opened value's `open` and optional `end`
-lifecycle. A family harness invokes `openVerifiedBundle` and adapts the returned value to its own contract. No store,
-kernel or family operation names cross this SPI.
+lifecycle. Each materialized root is reserved to its first verified bundle
+digest for the lifetime of the process. Reusing that root for another digest
+is refused, so a provider must materialize a later bundle in a fresh root. A
+family harness invokes `openVerifiedBundle` and adapts the returned value to
+its own contract. No store, kernel or family operation names cross this SPI.
 `checkoutFolder(input, field, identity?)` requires the caller to name the input field. When the composition has a pinned
 source commit, it can pass `{ commit }` as the identity and the runtime refuses a checkout at another commit before
 the opener runs. The composition lock remains the authority for lock and bundle digests.
