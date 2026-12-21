@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { checkoutFolder, loadOpener, readOpenerDeclaration, OpenedRuns, runPrepare } from '../dist/index.js';
+import { checkoutFolder, loadOpener, openVerifiedBundle, readOpenerDeclaration, OpenedRuns, runPrepare } from '../dist/index.js';
 
 test('opener declaration is validated and loaded through the runtime seam', async () => {
   const folder = mkdtempSync(path.join(tmpdir(), 'bitagent-provider-runtime-'));
@@ -94,6 +94,74 @@ test('OpenedRuns caches a checkout and ends it once', async () => {
     assert.equal((await first.open()).count, 1);
     await runs.endRun();
     assert.equal(globalThis.providerRuntimeEnded, 1);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('verified bundle opener verifies identity before loading the declared entrypoint', async () => {
+  const folder = mkdtempSync(path.join(tmpdir(), 'bitagent-provider-runtime-bundle-'));
+  try {
+    writeFileSync(path.join(folder, 'entry.mjs'), 'export default async () => ({ open: async () => ({ ok: true }), end: async () => { globalThis.verifiedBundleEnded = (globalThis.verifiedBundleEnded ?? 0) + 1 } });\n');
+    const identity = {
+      bundleId: 'bundle-1',
+      bundleDigest: `sha256:${'a'.repeat(64)}`,
+      lockDigest: `sha256:${'b'.repeat(64)}`,
+      manifestDigest: `sha256:${'c'.repeat(64)}`,
+    };
+    let calls = 0;
+    const verify = async (source, request) => {
+      calls += 1;
+      assert.equal(source.root, path.resolve(folder));
+      assert.deepEqual(request, { entrypoint: 'provider', expected: identity });
+      return { ...identity, entrypoints: [{ name: 'provider', path: 'entry.mjs', component: 'provider' }] };
+    };
+    const runs = new OpenedRuns();
+    const first = await runs.openBundle({ root: folder }, verify, { entrypoint: 'provider', expected: identity });
+    const second = await runs.openBundle({ root: folder }, verify, { entrypoint: 'provider', expected: identity });
+    assert.equal(first, second);
+    assert.deepEqual(await first.open(), { ok: true });
+    assert.equal(calls, 1);
+    await runs.endRun();
+    assert.equal(globalThis.verifiedBundleEnded, 1);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('verified bundle opener refuses an invalid proof before importing a module', async () => {
+  const folder = mkdtempSync(path.join(tmpdir(), 'bitagent-provider-runtime-bundle-'));
+  try {
+    writeFileSync(path.join(folder, 'entry.mjs'), 'throw new Error("must not load");\n');
+    await assert.rejects(
+      openVerifiedBundle({ root: folder }, async () => ({
+        bundleId: 'bundle-1',
+        bundleDigest: `sha256:${'a'.repeat(64)}`,
+        lockDigest: `sha256:${'b'.repeat(64)}`,
+        manifestDigest: `sha256:${'c'.repeat(64)}`,
+        entrypoints: [{ name: 'provider', path: '../entry.mjs', component: 'provider' }],
+      }), { entrypoint: 'provider' }),
+      /bundle verification failed.*relative path without traversal/,
+    );
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('verified bundle opener refuses a proof that does not match the requested identity', async () => {
+  const folder = mkdtempSync(path.join(tmpdir(), 'bitagent-provider-runtime-bundle-'));
+  try {
+    writeFileSync(path.join(folder, 'entry.mjs'), 'export default async () => ({ open: async () => ({ ok: true }) });\n');
+    await assert.rejects(
+      openVerifiedBundle({ root: folder }, async () => ({
+        bundleId: 'bundle-actual',
+        bundleDigest: `sha256:${'a'.repeat(64)}`,
+        lockDigest: `sha256:${'b'.repeat(64)}`,
+        manifestDigest: `sha256:${'c'.repeat(64)}`,
+        entrypoints: [{ name: 'provider', path: 'entry.mjs', component: 'provider' }],
+      }), { entrypoint: 'provider', expected: { bundleId: 'bundle-expected' } }),
+      /verified bundle bundleId is bundle-actual, expected bundle-expected/,
+    );
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

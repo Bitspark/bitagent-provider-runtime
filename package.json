@@ -9,7 +9,8 @@
   "exports": {
     ".": "./dist/index.js",
     "./types": "./dist/types.js",
-    "./opener": "./dist/opener.js"
+    "./opener": "./dist/opener.js",
+    "./bundle": "./dist/bundle.js"
   },
   "files": [
     "dist",

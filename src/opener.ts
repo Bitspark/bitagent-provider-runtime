@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { openVerifiedBundle, type BundleOpenRequest, type BundleSource, type BundleVerifier } from './bundle.js';
 
 export type OpenerDeclaration = { prepare: string[][]; module: string };
 export type Opened<TAccount = unknown> = { open: (...args: any[]) => Promise<TAccount>; end?: () => Promise<void> | void };
@@ -135,6 +136,18 @@ export class OpenedRuns<TAccount = unknown> {
       this.pending.set(folder, opening);
       const started = opening;
       started.catch(() => { if (this.pending.get(folder) === started) this.pending.delete(folder); });
+    }
+    return opening;
+  }
+  /** Caches one verified bundle entrypoint for this run and closes it in endRun. */
+  async openBundle(source: BundleSource, verify: BundleVerifier, request: BundleOpenRequest): Promise<Opened<TAccount>> {
+    const key = `bundle:${path.resolve(source.root)}:${request.entrypoint}:${JSON.stringify(request.expected ?? {})}`;
+    let opening = this.pending.get(key);
+    if (!opening) {
+      opening = openVerifiedBundle<TAccount>(source, verify, request);
+      this.pending.set(key, opening);
+      const started = opening;
+      started.catch(() => { if (this.pending.get(key) === started) this.pending.delete(key); });
     }
     return opening;
   }

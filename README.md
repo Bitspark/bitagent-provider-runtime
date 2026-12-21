@@ -60,6 +60,55 @@ transition step for repositories that still build at open time. Once composition
 will build once and the opener will load only that verified bundle. The declaration remains the lifecycle seam and does
 not own the build policy.
 
+The verified-bundle seam is supplied by the composition verifier and consumed by this runtime.
+
+```ts
+export type Opened<TAccount = unknown> = {
+  open: (...args: any[]) => Promise<TAccount>;
+  end?: () => Promise<void> | void;
+};
+
+export type BundleSource = { root: string };
+
+export type BundleIdentity = {
+  bundleId: string;
+  bundleDigest: `sha256:${string}`;
+  lockDigest: `sha256:${string}`;
+  manifestDigest: `sha256:${string}`;
+};
+
+export type BundleEntrypoint = {
+  name: string;
+  path: string;
+  component: string;
+};
+
+export type VerifiedBundle = BundleIdentity & {
+  entrypoints: readonly BundleEntrypoint[];
+};
+
+export type BundleOpenRequest = {
+  entrypoint: string;
+  expected?: Partial<BundleIdentity>;
+};
+
+export type BundleVerifier = (
+  source: BundleSource,
+  request: BundleOpenRequest,
+) => Promise<VerifiedBundle> | VerifiedBundle;
+
+export function openVerifiedBundle<TAccount = unknown>(
+  source: BundleSource,
+  verify: BundleVerifier,
+  request: BundleOpenRequest,
+): Promise<Opened<TAccount>>;
+```
+
+The composition layer implements `BundleVerifier`. It verifies the archive, manifest, file hashes, limits and
+extraction, then returns the identity and entrypoints. Provider-runtime invokes that verifier before importing the
+selected entrypoint, checks the identity and path boundary, and owns the opened value's `open` and optional `end`
+lifecycle. A family harness invokes `openVerifiedBundle` and adapts the returned value to its own contract. No store,
+kernel or family operation names cross this SPI.
 `checkoutFolder(input, field, identity?)` requires the caller to name the input field. When the composition has a pinned
 source commit, it can pass `{ commit }` as the identity and the runtime refuses a checkout at another commit before
 the opener runs. The composition lock remains the authority for lock and bundle digests.
