@@ -157,7 +157,14 @@ export async function openVerifiedBundle<TAccount = unknown>(
   if (entrypoint === undefined) throw new Error(`verified bundle has no entrypoint named ${entrypointName}`);
   const modulePath = entrypointFile(root, entrypoint);
   let imported: unknown;
-  try { imported = await import(pathToFileURL(modulePath).href); }
+  try {
+    // The same materialized path can be reused for a later verified bundle.
+    // Include the sealed identity in the URL so Node does not return the
+    // previous bundle's module from its ESM cache.
+    const moduleUrl = pathToFileURL(modulePath);
+    moduleUrl.searchParams.set('bundle', proof.bundleDigest);
+    imported = await import(moduleUrl.href);
+  }
   catch (error) { throw new Error(`verified bundle entrypoint ${entrypointName} could not be loaded: ${oneLine(error)}`); }
   const opener = imported as { default?: unknown };
   if (typeof opener.default !== 'function') throw new Error(`verified bundle entrypoint ${entrypointName} has no default export function`);

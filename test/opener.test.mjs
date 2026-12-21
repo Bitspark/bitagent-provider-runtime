@@ -166,3 +166,30 @@ test('verified bundle opener refuses a proof that does not match the requested i
     rmSync(folder, { recursive: true, force: true });
   }
 });
+
+test('verified bundle opener reloads an entrypoint when a new bundle reuses the root', async () => {
+  const folder = mkdtempSync(path.join(tmpdir(), 'bitagent-provider-runtime-bundle-'));
+  try {
+    const proofFor = (version) => ({
+      bundleId: `bundle-${version}`,
+      bundleDigest: `sha256:${String(version).repeat(64)}`,
+      lockDigest: `sha256:${String(version + 1).repeat(64)}`,
+      manifestDigest: `sha256:${String(version + 2).repeat(64)}`,
+      entrypoints: [{ name: 'provider', path: 'entry.mjs', component: 'provider' }],
+    });
+    let version = 1;
+    const verify = async () => proofFor(version);
+    writeFileSync(path.join(folder, 'entry.mjs'), 'export default async () => ({ open: async () => ({ version: 1 }) });\n');
+    const firstProof = proofFor(1);
+    const first = await openVerifiedBundle({ root: folder }, verify, { entrypoint: 'provider', expected: firstProof });
+    assert.deepEqual(await first.open(), { version: 1 });
+
+    version = 2;
+    writeFileSync(path.join(folder, 'entry.mjs'), 'export default async () => ({ open: async () => ({ version: 2 }) });\n');
+    const secondProof = proofFor(2);
+    const second = await openVerifiedBundle({ root: folder }, verify, { entrypoint: 'provider', expected: secondProof });
+    assert.deepEqual(await second.open(), { version: 2 });
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
