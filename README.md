@@ -2,10 +2,14 @@
 
 This package defines the domain-neutral boundary used to select, prepare, open, observe, and close a provider.
 
-The runtime has no dependency on a store, kernel, runner, station, or contract. A domain harness supplies the adapter that
-turns the opener's opened value into that domain's instance. The runtime owns preparation, module loading, provider entry
-shape, lifecycle, optional side capabilities, and the common observation outcome and meter envelopes. A family harness
-owns its call names, inputs, caller identities, answer mapping, and case assertions.
+The runtime has no dependency on a store, kernel, runner, station, or domain
+contract. It consumes the agnostic verified-bundle form from
+`bitagent-composition-interface`. A domain harness supplies the adapter that
+turns the opener's opened value into that domain's instance. The runtime owns
+preparation, module loading, provider entry shape, lifecycle, optional side
+capabilities, and the common observation outcome and meter envelopes. A family
+harness owns its call names, inputs, caller identities, answer mapping, and
+case assertions.
 
 ## SPI
 

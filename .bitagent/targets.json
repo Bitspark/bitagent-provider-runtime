@@ -1,4 +1,5 @@
 {
+  "form": "bitspark.repository-targets/v1",
   "sources": [],
   "targets": {
     "typecheck": {
