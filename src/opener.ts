@@ -14,6 +14,25 @@ const oneLine = (error: unknown): string => {
   return text.split(/\r?\n/, 1)[0];
 };
 
+/** The opener's input, where given: one JSON object, or undefined. Anything else is refused with one line. */
+function openerInputOf(input: unknown): Record<string, unknown> | undefined {
+  if (input === undefined) return undefined;
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+    throw new Error(`the opener input is not a JSON object: ${JSON.stringify(input) ?? String(input)}`);
+  }
+  return input as Record<string, unknown>;
+}
+
+/** The same JSON object with its members in another order has the same canonical text. */
+const canonical = (value: unknown): string => {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (value !== null && typeof value === 'object') {
+    const object = value as Record<string, unknown>;
+    return `{${Object.keys(object).sort().map((key) => `${JSON.stringify(key)}:${canonical(object[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'undefined';
+};
+
 /** Resolves a selected checkout from the caller-named runtime input field. */
 export function checkoutFolder(input: Record<string, unknown>, field: string, identity?: CheckoutIdentity): string {
   const given = input[field];
@@ -106,17 +125,24 @@ export function runPrepare(argv: string[], folder: string, env: NodeJS.ProcessEn
   }
 }
 
-/** Opens a selected checkout once. Domain harnesses adapt `opened.open` to their contract-specific account. */
-export async function loadOpener<TAccount = unknown>(folder: string): Promise<Opened<TAccount>> {
+/** Reads the declaration and runs every prepare argv, once for this preparation of the folder. */
+async function prepareFolder(folder: string): Promise<OpenerDeclaration> {
   const declaration = readOpenerDeclaration(folder);
   for (const argv of declaration.prepare) runPrepare(argv, folder);
+  return declaration;
+}
+
+/** Loads the declared module and calls its default export with the given input, or with nothing. */
+async function loadOpenerModule<TAccount>(folder: string, declaration: OpenerDeclaration, input: Record<string, unknown> | undefined): Promise<Opened<TAccount>> {
   const modulePath = path.resolve(path.join(folder, 'conformance', declaration.module));
   let imported: unknown;
   try { imported = await import(pathToFileURL(modulePath).href); }
   catch (error) { throw new Error(`the selected opener module ${declaration.module} could not be loaded: ${oneLine(error)}`); }
   const opener = imported as { default?: unknown };
   if (typeof opener.default !== 'function') throw new Error(`the selected opener module ${declaration.module} has no default export function.`);
-  const opened = await (opener.default as () => Promise<unknown>)();
+  const opened = await (input === undefined
+    ? (opener.default as () => Promise<unknown>)()
+    : (opener.default as (given: Record<string, unknown>) => Promise<unknown>)(input));
   if (opened === null || typeof opened !== 'object' || typeof (opened as { open?: unknown }).open !== 'function') {
     throw new Error(`the selected opener module ${declaration.module} did not answer { open, end? }.`);
   }
@@ -126,16 +152,47 @@ export async function loadOpener<TAccount = unknown>(folder: string): Promise<Op
   return opened as Opened<TAccount>;
 }
 
-/** Caches one opened checkout per run and ends each opened checkout at run end. */
+/**
+ * Opens a selected checkout once, calling the opener's default export with `input` where it is given and with nothing
+ * where it is not. Domain harnesses adapt `opened.open` to their contract-specific account.
+ */
+export async function loadOpener<TAccount = unknown>(folder: string, input?: Record<string, unknown>): Promise<Opened<TAccount>> {
+  const given = openerInputOf(input);
+  const declaration = await prepareFolder(folder);
+  return loadOpenerModule<TAccount>(folder, declaration, given);
+}
+
+/**
+ * Caches one opened checkout per run for each folder together with its input, keeps each folder's preparation run
+ * once however many inputs open it concurrently, and ends each opened checkout at run end.
+ */
 export class OpenedRuns<TAccount = unknown> {
   private readonly pending = new Map<string, Promise<Opened<TAccount>>>();
-  async open(folder: string): Promise<Opened<TAccount>> {
-    let opening = this.pending.get(folder);
+  private readonly prepared = new Map<string, Promise<OpenerDeclaration>>();
+
+  private preparationOf(folder: string): Promise<OpenerDeclaration> {
+    let preparation = this.prepared.get(folder);
+    if (!preparation) {
+      preparation = prepareFolder(folder);
+      this.prepared.set(folder, preparation);
+      const started = preparation;
+      started.catch(() => { if (this.prepared.get(folder) === started) this.prepared.delete(folder); });
+    }
+    return preparation;
+  }
+
+  async open(folder: string, input?: Record<string, unknown>): Promise<Opened<TAccount>> {
+    const given = openerInputOf(input);
+    const key = given === undefined ? folder : `${folder}\u0000${canonical(given)}`;
+    let opening = this.pending.get(key);
     if (!opening) {
-      opening = loadOpener<TAccount>(folder);
-      this.pending.set(folder, opening);
+      opening = (async () => {
+        const declaration = await this.preparationOf(folder);
+        return loadOpenerModule<TAccount>(folder, declaration, given);
+      })();
+      this.pending.set(key, opening);
       const started = opening;
-      started.catch(() => { if (this.pending.get(folder) === started) this.pending.delete(folder); });
+      started.catch(() => { if (this.pending.get(key) === started) this.pending.delete(key); });
     }
     return opening;
   }
@@ -151,9 +208,11 @@ export class OpenedRuns<TAccount = unknown> {
     }
     return opening;
   }
+
   async endRun(): Promise<void> {
     const pending = [...this.pending.values()];
     this.pending.clear();
+    this.prepared.clear();
     let failure: unknown;
     for (const opening of pending) {
       try { const opened = await opening; await opened.end?.(); }
