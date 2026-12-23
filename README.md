@@ -56,13 +56,17 @@ The opener declaration is `conformance/opener.json`.
 ```
 
 The module exports a default function that returns an opened value with an `open` function and an optional `end` function.
-The caller supplies the adapter that translates that value into its contract-specific instance. This keeps preparation
-and lifecycle in the runtime while leaving contract meaning in the consuming harness.
+`loadOpener(folder, input?)` calls that default export with `input` where it is given, and with nothing where it is not;
+an input that is no JSON object is refused with one line before anything is prepared or opened. The caller supplies the
+adapter that translates that value into its contract-specific instance. This keeps preparation and lifecycle in the
+runtime while leaving contract meaning in the consuming harness.
 
 The first phase runs each declared `prepare` argv in the selected checkout before importing the opener. This is a
 transition step for repositories that still build at open time. Once composition produces verified bundles, the runner
 will build once and the opener will load only that verified bundle. The declaration remains the lifecycle seam and does
-not own the build policy.
+not own the build policy. `OpenedRuns.open(folder, input?)` keeps one opened checkout for each folder together with its
+input (the same JSON object in another order of its members is the same), runs `prepare` once for a folder in a run
+however many inputs it is opened with, also where two are opened at once, and ends each opened checkout at run end.
 
 The verified-bundle seam is supplied by the composition verifier and consumed by this runtime.
 

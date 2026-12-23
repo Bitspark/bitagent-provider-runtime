@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -195,5 +195,114 @@ test('verified bundle opener refuses a second bundle at a root after a sibling c
     );
   } finally {
     rmSync(folder, { recursive: true, force: true });
+
+/** A checkout whose prepare and opener log what they are called with. */
+function loggingCheckout() {
+  const folder = mkdtempSync(path.join(tmpdir(), 'bitagent-provider-runtime-'));
+  const prepareLog = path.join(folder, 'prepare.log');
+  const callLog = path.join(folder, 'calls.log');
+  mkdirSync(path.join(folder, 'conformance'));
+  writeFileSync(path.join(folder, 'conformance', 'prepare.mjs'), `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(prepareLog)}, 'prepare\\n');\n`);
+  writeFileSync(path.join(folder, 'conformance', 'opener.json'), JSON.stringify({
+    prepare: [[process.execPath, 'conformance/prepare.mjs']],
+    module: 'open.mjs',
+  }));
+  writeFileSync(path.join(folder, 'conformance', 'open.mjs'), `import { appendFileSync } from 'node:fs';
+const log = (line) => appendFileSync(${JSON.stringify(callLog)}, line + '\\n');
+export default async function (...args) {
+  log(JSON.stringify({ call: 'default', count: args.length, ...(args.length > 0 && { input: args[0] }) }));
+  return {
+    open: async () => ({ ok: true }),
+    end: async () => log(JSON.stringify({ call: 'end', ...(args.length > 0 && { input: args[0] }) })),
+  };
+}
+`);
+  const lines = (file) => {
+    try { return readFileSync(file, 'utf8').trim().split('\n').filter(Boolean); } catch { return []; }
+  };
+  return {
+    folder,
+    prepares: () => lines(prepareLog),
+    calls: () => lines(callLog).map((line) => JSON.parse(line)),
+    clean: () => rmSync(folder, { recursive: true, force: true }),
+  };
+}
+
+test('loadOpener gives its input to the default export where given and calls it with nothing where not', async () => {
+  const log = loggingCheckout();
+  try {
+    const none = await loadOpener(log.folder);
+    const given = { b: 2, a: [1, 'x'] };
+    const withInput = await loadOpener(log.folder, given);
+    assert.notEqual(none, withInput);
+    assert.deepEqual(log.prepares(), ['prepare', 'prepare'], 'each loadOpener prepares its folder');
+    assert.deepEqual(log.calls(), [
+      { call: 'default', count: 0 },
+      { call: 'default', count: 1, input: given },
+    ]);
+    await none.end?.();
+    await withInput.end?.();
+  } finally {
+    log.clean();
+  }
+});
+
+test('an input that is no JSON object is refused with one line before prepare or the default export runs', async () => {
+  const log = loggingCheckout();
+  try {
+    const runs = new OpenedRuns();
+    for (const bad of [null, [], 'none', 3, true]) {
+      for (const attempt of [() => loadOpener(log.folder, bad), () => runs.open(log.folder, bad)]) {
+        await assert.rejects(attempt, (error) => {
+          assert.ok(error instanceof Error);
+          assert.equal(error.message.includes('\n'), false, `one line: ${JSON.stringify(error.message)}`);
+          assert.match(error.message, /not a JSON object/);
+          return true;
+        });
+      }
+    }
+    await runs.endRun();
+    assert.deepEqual(log.prepares(), [], 'no prepare ran');
+    assert.deepEqual(log.calls(), [], 'no default export ran');
+  } finally {
+    log.clean();
+  }
+});
+
+test('OpenedRuns keeps one checkout for each folder and input, prepares once per folder, and opens concurrent inputs together', async () => {
+  const log = loggingCheckout();
+  try {
+    const runs = new OpenedRuns();
+    const one = { b: 2, a: { y: 1, x: 0 } };
+    const reordered = { a: { x: 0, y: 1 }, b: 2 };
+    const first = await runs.open(log.folder, one);
+    assert.equal(await runs.open(log.folder, reordered), first, 'the same object in another order of its members is the same');
+    assert.deepEqual(log.prepares(), ['prepare']);
+    assert.equal(log.calls().filter((c) => c.call === 'default').length, 1);
+
+    const inputOne = { name: 'one' };
+    const inputTwo = { name: 'two' };
+    const [openedOne, openedTwo] = await Promise.all([runs.open(log.folder, inputOne), runs.open(log.folder, inputTwo)]);
+    assert.notEqual(openedOne, first);
+    assert.notEqual(openedTwo, first);
+    assert.notEqual(openedOne, openedTwo);
+    assert.equal(await runs.open(log.folder, inputTwo), openedTwo, 'an input opened concurrently is kept');
+    assert.deepEqual(log.prepares(), ['prepare'], 'prepare runs once for the folder, also with two inputs opened at once');
+    const defaultInputs = log.calls().filter((c) => c.call === 'default').map((c) => c.input ?? null);
+    assert.deepEqual(defaultInputs.slice(0, 1), [one]);
+    assert.deepEqual(defaultInputs.slice(1).sort((a, b) => String(a.name).localeCompare(String(b.name))), [inputOne, inputTwo]);
+
+    await runs.endRun();
+    assert.equal(log.calls().filter((c) => c.call === 'end').length, 3, 'each opened checkout ends once');
+    await runs.endRun();
+    assert.equal(log.calls().filter((c) => c.call === 'end').length, 3, 'a second endRun ends nothing again');
+
+    const nextRun = await runs.open(log.folder, inputOne);
+    assert.notEqual(nextRun, openedOne, 'a new run opens anew');
+    assert.deepEqual(log.prepares(), ['prepare', 'prepare'], 'a new run prepares the folder once again');
+    await runs.endRun();
+    assert.equal(log.calls().filter((c) => c.call === 'end').length, 4);
+  } finally {
+    log.clean();
   }
 });
