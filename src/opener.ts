@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { canonical, openerInputOf } from './opener-input.js';
 import { openVerifiedBundle, type BundleOpenRequest, type BundleSource, type BundleVerifier } from './bundle.js';
 
 export type OpenerDeclaration = { prepare: string[][]; module: string };
@@ -12,25 +13,6 @@ type RawDeclaration = { prepare?: unknown; module?: unknown };
 const oneLine = (error: unknown): string => {
   const text = error instanceof Error ? (error.message || error.name || String(error)) : String(error);
   return text.split(/\r?\n/, 1)[0];
-};
-
-/** The opener's input, where given: one JSON object, or undefined. Anything else is refused with one line. */
-function openerInputOf(input: unknown): Record<string, unknown> | undefined {
-  if (input === undefined) return undefined;
-  if (input === null || typeof input !== 'object' || Array.isArray(input)) {
-    throw new Error(`the opener input is not a JSON object: ${JSON.stringify(input) ?? String(input)}`);
-  }
-  return input as Record<string, unknown>;
-}
-
-/** The same JSON object with its members in another order has the same canonical text. */
-const canonical = (value: unknown): string => {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
-  if (value !== null && typeof value === 'object') {
-    const object = value as Record<string, unknown>;
-    return `{${Object.keys(object).sort().map((key) => `${JSON.stringify(key)}:${canonical(object[key])}`).join(',')}}`;
-  }
-  return JSON.stringify(value) ?? 'undefined';
 };
 
 /** Resolves a selected checkout from the caller-named runtime input field. */
@@ -196,12 +178,13 @@ export class OpenedRuns<TAccount = unknown> {
     }
     return opening;
   }
-  /** Caches one verified bundle entrypoint for this run and closes it in endRun. */
-  async openBundle(source: BundleSource, verify: BundleVerifier, request: BundleOpenRequest): Promise<Opened<TAccount>> {
-    const key = `bundle:${path.resolve(source.root)}:${request.entrypoint}:${JSON.stringify(request.expected ?? {})}`;
+  /** Caches one verified bundle entrypoint together with its input for this run and closes it in endRun. */
+  async openBundle(source: BundleSource, verify: BundleVerifier, request: BundleOpenRequest, input?: Record<string, unknown>): Promise<Opened<TAccount>> {
+    const given = openerInputOf(input);
+    const key = `bundle:${path.resolve(source.root)}:${request.entrypoint}:${JSON.stringify(request.expected ?? {})}${given === undefined ? '' : `\u0000${canonical(given)}`}`;
     let opening = this.pending.get(key);
     if (!opening) {
-      opening = openVerifiedBundle<TAccount>(source, verify, request);
+      opening = openVerifiedBundle<TAccount>(source, verify, request, given);
       this.pending.set(key, opening);
       const started = opening;
       started.catch(() => { if (this.pending.get(key) === started) this.pending.delete(key); });

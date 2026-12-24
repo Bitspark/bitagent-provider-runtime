@@ -1,6 +1,7 @@
 import { realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { openerInputOf } from './opener-input.js';
 import type { Opened } from './opener.js';
 
 export type Sha256Digest = `sha256:${string}`;
@@ -141,12 +142,17 @@ function entrypointFile(root: string, entrypoint: BundleEntrypoint): string {
   return file;
 }
 
-/** Opens one entrypoint after the composition-owned verifier returns its proof. */
+/**
+ * Opens one entrypoint after the composition-owned verifier returns its proof, calling its default export with `input`
+ * where it is given and with nothing where it is not. The verifier is not told the input: it is no part of the bundle.
+ */
 export async function openVerifiedBundle<TAccount = unknown>(
   source: BundleSource,
   verify: BundleVerifier,
   request: BundleOpenRequest,
+  input?: Record<string, unknown>,
 ): Promise<Opened<TAccount>> {
+  const given = openerInputOf(input);
   const root = bundleRoot(source);
   if (typeof verify !== 'function') throw new Error('bundle verifier must be a function');
   const entrypointName = text(request?.entrypoint, 'entrypoint');
@@ -174,7 +180,9 @@ export async function openVerifiedBundle<TAccount = unknown>(
   catch (error) { throw new Error(`verified bundle entrypoint ${entrypointName} could not be loaded: ${oneLine(error)}`); }
   const opener = imported as { default?: unknown };
   if (typeof opener.default !== 'function') throw new Error(`verified bundle entrypoint ${entrypointName} has no default export function`);
-  const opened = await (opener.default as () => Promise<unknown>)();
+  const opened = await (given === undefined
+    ? (opener.default as () => Promise<unknown>)()
+    : (opener.default as (input: Record<string, unknown>) => Promise<unknown>)(given));
   if (opened === null || typeof opened !== 'object' || typeof (opened as { open?: unknown }).open !== 'function') {
     throw new Error(`verified bundle entrypoint ${entrypointName} did not answer { open, end? }`);
   }

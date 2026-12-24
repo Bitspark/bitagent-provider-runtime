@@ -308,3 +308,40 @@ test('OpenedRuns keeps one checkout for each folder and input, prepares once per
     log.clean();
   }
 });
+
+test('a verified bundle opener is given its input, kept once for each input, and called with nothing where there is none', async () => {
+  const folder = mkdtempSync(path.join(tmpdir(), 'bitagent-provider-runtime-bundle-'));
+  try {
+    writeFileSync(path.join(folder, 'entry.mjs'), 'export default async (...args) => ({ open: async () => args });\n');
+    const verified = [];
+    const verify = async (_source, request) => {
+      verified.push(request);
+      return {
+        bundleId: 'bundle-1',
+        bundleDigest: `sha256:${'a'.repeat(64)}`,
+        lockDigest: `sha256:${'b'.repeat(64)}`,
+        manifestDigest: `sha256:${'c'.repeat(64)}`,
+        entrypoints: [{ name: 'provider', path: 'entry.mjs', component: 'provider' }],
+      };
+    };
+    const request = { entrypoint: 'provider' };
+    const runs = new OpenedRuns();
+    for (const bad of [null, [], 'none', 3, true]) {
+      await assert.rejects(openVerifiedBundle({ root: folder }, verify, request, bad), /not a JSON object/);
+      await assert.rejects(runs.openBundle({ root: folder }, verify, request, bad), /not a JSON object/);
+    }
+    assert.equal(verified.length, 0, 'a refused input verifies nothing');
+
+    const none = await runs.openBundle({ root: folder }, verify, request);
+    const one = await runs.openBundle({ root: folder }, verify, request, { b: 2, a: 1 });
+    const two = await runs.openBundle({ root: folder }, verify, request, { b: 3, a: 1 });
+    assert.equal(await runs.openBundle({ root: folder }, verify, request, { a: 1, b: 2 }), one, 'the same object in another order of its members is the same');
+    assert.deepEqual(await none.open(), []);
+    assert.deepEqual(await one.open(), [{ b: 2, a: 1 }]);
+    assert.deepEqual(await two.open(), [{ b: 3, a: 1 }]);
+    assert.deepEqual(verified, [{ entrypoint: 'provider', expected: undefined }, { entrypoint: 'provider', expected: undefined }, { entrypoint: 'provider', expected: undefined }]);
+    await runs.endRun();
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});

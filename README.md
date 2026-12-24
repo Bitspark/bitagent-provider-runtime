@@ -109,8 +109,15 @@ export function openVerifiedBundle<TAccount = unknown>(
   source: BundleSource,
   verify: BundleVerifier,
   request: BundleOpenRequest,
+  input?: Record<string, unknown>,
 ): Promise<Opened<TAccount>>;
 ```
+
+`openVerifiedBundle(source, verify, request, input?)` and `OpenedRuns.openBundle(source, verify, request, input?)` hand
+on `input` as `loadOpener` and `OpenedRuns.open` do: the default export is called with it where it is given and with
+nothing where it is not, one bundle is kept open for each input, and an input that is no JSON object is refused before
+the bundle is verified. The input is no part of the bundle, so the verifier is not told it and the bundle's identity
+does not say it. A runner that records a run records the input beside the bundle's digest.
 
 The composition layer implements `BundleVerifier`. It verifies the archive, manifest, file hashes, limits and
 extraction, then returns the identity and entrypoints. Provider-runtime invokes that verifier before importing the
