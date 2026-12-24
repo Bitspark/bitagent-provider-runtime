@@ -68,6 +68,13 @@ not own the build policy. `OpenedRuns.open(folder, input?)` keeps one opened che
 input (the same JSON object in another order of its members is the same), runs `prepare` once for a folder in a run
 however many inputs it is opened with, also where two are opened at once, and ends each opened checkout at run end.
 
+Where several processes open one checkout, one of them prepares it and hands the answer to the others, for a `prepare`
+that installs in the checkout would take away what another process is using. `prepareOpener(folder)`, or
+`OpenedRuns.prepare(folder)`, runs the argvs and answers a `PreparedOpener`, plain JSON. `loadOpener(folder, input,
+prepared)` and `OpenedRuns.take(prepared)` use it and run none. It is refused where it is of another folder, or where
+the checkout's `opener.json` declares something else by then. Nobody else notices a checkout that changes after it was
+prepared: that is for the one who hands it on. `endRun` forgets it with the run.
+
 The verified-bundle seam is supplied by the composition verifier and consumed by this runtime.
 
 ```ts

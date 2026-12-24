@@ -6,6 +6,8 @@ import { canonical, openerInputOf } from './opener-input.js';
 import { openVerifiedBundle, type BundleOpenRequest, type BundleSource, type BundleVerifier } from './bundle.js';
 
 export type OpenerDeclaration = { prepare: string[][]; module: string };
+/** What preparing a checkout answers: plain JSON, so that it can be handed to another process of the same run. */
+export type PreparedOpener = OpenerDeclaration & { folder: string };
 export type Opened<TAccount = unknown> = { open: (...args: any[]) => Promise<TAccount>; end?: () => Promise<void> | void };
 export type CheckoutIdentity = { commit?: string };
 
@@ -107,11 +109,24 @@ export function runPrepare(argv: string[], folder: string, env: NodeJS.ProcessEn
   }
 }
 
-/** Reads the declaration and runs every prepare argv, once for this preparation of the folder. */
-async function prepareFolder(folder: string): Promise<OpenerDeclaration> {
+/**
+ * Reads the declaration and runs every prepare argv, once for this call. Whoever starts several openers of one checkout
+ * calls it once and hands the answer to each: `loadOpener(folder, input, prepared)`, or `OpenedRuns.take(prepared)`.
+ */
+export async function prepareOpener(folder: string): Promise<PreparedOpener> {
   const declaration = readOpenerDeclaration(folder);
   for (const argv of declaration.prepare) runPrepare(argv, folder);
-  return declaration;
+  return { folder, ...declaration };
+}
+
+/** Refuses a preparation of another folder, and one whose declaration is no longer the checkout's. */
+function holdsPreparation(folder: string, prepared: PreparedOpener): PreparedOpener {
+  if (prepared.folder !== folder) throw new Error(`the preparation handed on is of ${prepared.folder}, not of ${folder}`);
+  const { prepare, module } = readOpenerDeclaration(folder);
+  if (canonical([prepare, module]) !== canonical([prepared.prepare, prepared.module])) {
+    throw new Error(`conformance/opener.json of ${folder} is not the one it was prepared by`);
+  }
+  return prepared;
 }
 
 /** Loads the declared module and calls its default export with the given input, or with nothing. */
@@ -136,11 +151,12 @@ async function loadOpenerModule<TAccount>(folder: string, declaration: OpenerDec
 
 /**
  * Opens a selected checkout once, calling the opener's default export with `input` where it is given and with nothing
- * where it is not. Domain harnesses adapt `opened.open` to their contract-specific account.
+ * where it is not. Domain harnesses adapt `opened.open` to their contract-specific account. With `prepared`, what
+ * `prepareOpener` answered for this folder, no prepare argv is run.
  */
-export async function loadOpener<TAccount = unknown>(folder: string, input?: Record<string, unknown>): Promise<Opened<TAccount>> {
+export async function loadOpener<TAccount = unknown>(folder: string, input?: Record<string, unknown>, prepared?: PreparedOpener): Promise<Opened<TAccount>> {
   const given = openerInputOf(input);
-  const declaration = await prepareFolder(folder);
+  const declaration = prepared === undefined ? await prepareOpener(folder) : holdsPreparation(folder, prepared);
   return loadOpenerModule<TAccount>(folder, declaration, given);
 }
 
@@ -150,17 +166,23 @@ export async function loadOpener<TAccount = unknown>(folder: string, input?: Rec
  */
 export class OpenedRuns<TAccount = unknown> {
   private readonly pending = new Map<string, Promise<Opened<TAccount>>>();
-  private readonly prepared = new Map<string, Promise<OpenerDeclaration>>();
+  private readonly prepared = new Map<string, Promise<PreparedOpener>>();
 
-  private preparationOf(folder: string): Promise<OpenerDeclaration> {
+  /** Prepares a folder for this run without opening it, once with every `open` of it, and answers what `take` takes. */
+  prepare(folder: string): Promise<PreparedOpener> {
     let preparation = this.prepared.get(folder);
     if (!preparation) {
-      preparation = prepareFolder(folder);
+      preparation = prepareOpener(folder);
       this.prepared.set(folder, preparation);
       const started = preparation;
       started.catch(() => { if (this.prepared.get(folder) === started) this.prepared.delete(folder); });
     }
     return preparation;
+  }
+
+  /** Takes a preparation made elsewhere, in another process say: until the run ends, `open` runs no prepare for its folder. */
+  take(prepared: PreparedOpener): void {
+    this.prepared.set(prepared.folder, Promise.resolve(holdsPreparation(prepared.folder, prepared)));
   }
 
   async open(folder: string, input?: Record<string, unknown>): Promise<Opened<TAccount>> {
@@ -169,7 +191,7 @@ export class OpenedRuns<TAccount = unknown> {
     let opening = this.pending.get(key);
     if (!opening) {
       opening = (async () => {
-        const declaration = await this.preparationOf(folder);
+        const declaration = await this.prepare(folder);
         return loadOpenerModule<TAccount>(folder, declaration, given);
       })();
       this.pending.set(key, opening);

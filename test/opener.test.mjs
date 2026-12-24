@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { checkoutFolder, loadOpener, openVerifiedBundle, readOpenerDeclaration, OpenedRuns, runPrepare } from '../dist/index.js';
+import { checkoutFolder, loadOpener, openVerifiedBundle, prepareOpener, readOpenerDeclaration, OpenedRuns, runPrepare } from '../dist/index.js';
 
 test('opener declaration is validated and loaded through the runtime seam', async () => {
   const folder = mkdtempSync(path.join(tmpdir(), 'bitagent-provider-runtime-'));
@@ -344,4 +344,66 @@ test('a verified bundle opener is given its input, kept once for each input, and
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
+});
+
+/** A checkout whose prepare writes a line each time it runs. */
+function countedCheckout() {
+  const folder = mkdtempSync(path.join(tmpdir(), 'bitagent-provider-runtime-'));
+  const log = path.join(folder, 'prepared.log');
+  mkdirSync(path.join(folder, 'conformance'));
+  const declare = (more = {}) => writeFileSync(path.join(folder, 'conformance', 'opener.json'), JSON.stringify({
+    prepare: [[process.execPath, '-e', `require('fs').appendFileSync(${JSON.stringify(log)}, 'x')`]], module: 'open.mjs', ...more,
+  }));
+  declare();
+  writeFileSync(path.join(folder, 'conformance', 'open.mjs'), 'export default async (input) => ({ open: async () => ({ input }) });\n');
+  return { folder, declare, times: () => { try { return readFileSync(log, 'utf8').length; } catch { return 0; } } };
+}
+
+test('several processes open one checkout at once after one preparation', async () => {
+  const { folder, times } = countedCheckout();
+  try {
+    const prepared = await prepareOpener(folder);
+    assert.equal(times(), 1);
+    const program = `import { loadOpener, OpenedRuns } from ${JSON.stringify(new URL('../dist/index.js', import.meta.url).href)};
+const prepared = JSON.parse(process.argv[1]);
+const runs = new OpenedRuns();
+runs.take(prepared);
+const opened = [await runs.open(prepared.folder, { n: 1 }), await runs.open(prepared.folder, { n: 2 }), await loadOpener(prepared.folder, { n: 3 }, prepared)];
+console.log(JSON.stringify(await Promise.all(opened.map((one) => one.open()))));
+`;
+    const said = await Promise.all([1, 2, 3].map(() => new Promise((resolve, reject) => {
+      execFile(process.execPath, ['--input-type=module', '-e', program, JSON.stringify(prepared)], (error, out) => (error ? reject(error) : resolve(JSON.parse(out))));
+    })));
+    for (const one of said) assert.deepEqual(one, [{ input: { n: 1 } }, { input: { n: 2 } }, { input: { n: 3 } }]);
+    assert.equal(times(), 1, 'no process prepared it again');
+  } finally { rmSync(folder, { recursive: true, force: true }); }
+});
+
+test('OpenedRuns prepares a folder once with its opens, and again in the next run, also where the preparation was taken', async () => {
+  const { folder, times } = countedCheckout();
+  try {
+    const runs = new OpenedRuns();
+    const [prepared] = await Promise.all([runs.prepare(folder), runs.open(folder)]);
+    assert.equal(times(), 1);
+    await runs.endRun();
+    runs.take(prepared);
+    await runs.open(folder);
+    assert.equal(times(), 1);
+    await runs.endRun();
+    await runs.open(folder);
+    assert.equal(times(), 2);
+    await runs.endRun();
+  } finally { rmSync(folder, { recursive: true, force: true }); }
+});
+
+test('a preparation of another folder, or by another declaration, is refused', async () => {
+  const one = countedCheckout(), other = countedCheckout();
+  try {
+    const prepared = await prepareOpener(one.folder);
+    await assert.rejects(loadOpener(other.folder, undefined, prepared), /the preparation handed on is of/);
+    one.declare({ module: 'another.mjs' });
+    await assert.rejects(loadOpener(one.folder, undefined, prepared), /is not the one it was prepared by/);
+    assert.throws(() => new OpenedRuns().take(prepared), /is not the one it was prepared by/);
+    assert.deepEqual([one.times(), other.times()], [1, 0]);
+  } finally { for (const { folder } of [one, other]) rmSync(folder, { recursive: true, force: true }); }
 });
