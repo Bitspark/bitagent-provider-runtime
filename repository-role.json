@@ -2,5 +2,5 @@
   "schema": "bitspark.repository-role/v1",
   "role": "tool",
   "serves": ["provider-runtime"],
-  "uses": ["bitagent-composition-interface"]
+  "uses": []
 }

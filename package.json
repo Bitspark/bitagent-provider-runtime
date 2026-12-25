@@ -27,14 +27,11 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "npm run build && node --experimental-strip-types test/bundle-contract.test.ts && node --test test/**/*.test.mjs",
+    "test": "npm run build && node --test test/**/*.test.mjs",
     "prepare": "npm run build"
   },
   "devDependencies": {
     "@types/node": "24.19.5",
     "typescript": "7.0.2"
-  },
-  "dependencies": {
-    "@bitspark/bitagent-composition-interface": "git+https://github.com/Bitspark/bitagent-composition-interface.git#6dcee3c22fd172c6d62de686a39ba2e14d2cac52"
   }
 }

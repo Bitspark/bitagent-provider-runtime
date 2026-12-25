@@ -13,7 +13,7 @@ export type BundleSource = {
 
 export type BundleIdentity = {
   bundleId: string;
-  /** Digest of the sealed bundle archive recorded by the composition result. */
+  /** Digest of the sealed bundle archive as its verifier says it. */
   bundleDigest: Sha256Digest;
   lockDigest: Sha256Digest;
   manifestDigest: Sha256Digest;
@@ -38,7 +38,7 @@ export type VerifiedBundle = BundleIdentity & {
 };
 
 /**
- * Composition implements this verifier. It validates the archive, manifest,
+ * The caller implements this verifier. It validates the archive, manifest,
  * file hashes, limits, and extraction before returning this proof to the
  * runtime. The runtime invokes it before loading any candidate module.
  */
@@ -143,7 +143,7 @@ function entrypointFile(root: string, entrypoint: BundleEntrypoint): string {
 }
 
 /**
- * Opens one entrypoint after the composition-owned verifier returns its proof, calling its default export with `input`
+ * Opens one entrypoint after the caller's verifier returns its proof, calling its default export with `input`
  * where it is given and with nothing where it is not. The verifier is not told the input: it is no part of the bundle.
  */
 export async function openVerifiedBundle<TAccount = unknown>(

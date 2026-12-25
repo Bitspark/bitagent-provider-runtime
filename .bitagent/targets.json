@@ -12,7 +12,7 @@
     },
     "install": {
       "purpose": "build",
-      "commands": { "any": ["npm", "ci", "--allow-git=all", "--no-audit", "--no-fund"] }
+      "commands": { "any": ["npm", "ci", "--no-audit", "--no-fund"] }
     },
     "typecheck-only": {
       "purpose": "build",

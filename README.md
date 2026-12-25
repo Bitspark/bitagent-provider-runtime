@@ -3,8 +3,8 @@
 This package defines the domain-neutral boundary used to select, prepare, open, observe, and close a provider.
 
 The runtime has no dependency on a store, kernel, runner, station, or domain
-contract. It consumes the agnostic verified-bundle form from
-`bitagent-composition-interface`. A domain harness supplies the adapter that
+contract. What a verifier has to say about a bundle is its own type,
+`VerifiedBundle`, so any tool can make the bundles. A domain harness supplies the adapter that
 turns the opener's opened value into that domain's instance. The runtime owns
 preparation, module loading, provider entry shape, lifecycle, optional side
 capabilities, and the common observation outcome and meter envelopes. A family
@@ -62,8 +62,8 @@ adapter that translates that value into its contract-specific instance. This kee
 runtime while leaving contract meaning in the consuming harness.
 
 The first phase runs each declared `prepare` argv in the selected checkout before importing the opener. This is a
-transition step for repositories that still build at open time. Once composition produces verified bundles, the runner
-will build once and the opener will load only that verified bundle. The declaration remains the lifecycle seam and does
+transition step for repositories that still build at open time. With a finished bundle, nothing is prepared, and the
+opener loads only what the verifier has found whole. The declaration remains the lifecycle seam and does
 not own the build policy. `OpenedRuns.open(folder, input?)` keeps one opened checkout for each folder together with its
 input (the same JSON object in another order of its members is the same), runs `prepare` once for a folder in a run
 however many inputs it is opened with, also where two are opened at once, and ends each opened checkout at run end.
@@ -75,7 +75,7 @@ prepared)` and `OpenedRuns.take(prepared)` use it and run none. It is refused wh
 the checkout's `opener.json` declares something else by then. Nobody else notices a checkout that changes after it was
 prepared: that is for the one who hands it on. `endRun` forgets it with the run.
 
-The verified-bundle seam is supplied by the composition verifier and consumed by this runtime.
+The verified-bundle seam is supplied by the caller's verifier and consumed by this runtime.
 
 ```ts
 export type Opened<TAccount = unknown> = {
@@ -126,17 +126,16 @@ nothing where it is not, one bundle is kept open for each input, and an input th
 the bundle is verified. The input is no part of the bundle, so the verifier is not told it and the bundle's identity
 does not say it. A runner that records a run records the input beside the bundle's digest.
 
-The composition layer implements `BundleVerifier`. It verifies the archive, manifest, file hashes, limits and
-extraction, then returns the identity and entrypoints. Provider-runtime invokes that verifier before importing the
-selected entrypoint, checks the identity and path boundary, and owns the opened value's `open` and optional `end`
-lifecycle. Each materialized root is reserved to its first verified bundle
+The caller brings the `BundleVerifier`. It holds the files of the unpacked bundle against its manifest, then returns
+the identity and entrypoints. Provider-runtime invokes that verifier before importing the selected entrypoint, checks
+the identity and path boundary, and owns the opened value's `open` and optional `end` lifecycle. Each materialized root is reserved to its first verified bundle
 digest for the lifetime of the process. Reusing that root for another digest
 is refused, so a provider must materialize a later bundle in a fresh root. A
 family harness invokes `openVerifiedBundle` and adapts the returned value to
 its own contract. No store, kernel or family operation names cross this SPI.
 `checkoutFolder(input, field, identity?)` requires the caller to name the input field. When the composition has a pinned
 source commit, it can pass `{ commit }` as the identity and the runtime refuses a checkout at another commit before
-the opener runs. The composition lock remains the authority for lock and bundle digests.
+the opener runs. The digests of a lock and a bundle come from the caller, and the runtime only compares them.
 
 ## Ownership
 
